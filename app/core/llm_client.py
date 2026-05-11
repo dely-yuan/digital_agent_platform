@@ -17,18 +17,27 @@ class LLMClient:
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._client = None
+            cls._instance._http_client = None
         return cls._instance
 
     @property
     def client(self) -> AsyncOpenAI:
         """获取 OpenAI 客户端"""
         if self._client is None:
+            self._http_client = httpx.AsyncClient(timeout=60.0)
             self._client = AsyncOpenAI(
                 api_key=settings.llm_api_key,
                 base_url=settings.llm_base_url,
-                http_client=httpx.AsyncClient(timeout=60.0),
+                http_client=self._http_client,
             )
         return self._client
+
+    async def close(self):
+        """关闭连接，清理资源"""
+        if self._http_client is not None:
+            await self._http_client.aclose()
+            self._http_client = None
+            self._client = None
 
     async def chat(
         self,

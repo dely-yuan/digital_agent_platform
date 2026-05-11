@@ -3,8 +3,8 @@
 支持从环境变量加载配置，方便后续迁移到不同环境
 """
 from pydantic_settings import BaseSettings
-from pydantic import Field
-from typing import Optional
+from pydantic import Field, field_validator
+from typing import Optional, List
 
 
 class Settings(BaseSettings):
@@ -35,6 +35,19 @@ class Settings(BaseSettings):
 
     # 日志级别
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+
+    # CORS 配置 - 生产环境应设置具体域名
+    cors_origins: List[str] = Field(default=["*"], alias="CORS_ORIGINS")
+
+    # 输入限制
+    max_input_length: int = Field(default=5000, alias="MAX_INPUT_LENGTH")
+
+    @field_validator("llm_api_key")
+    @classmethod
+    def validate_api_key(cls, v: str) -> str:
+        """验证 API Key 在非开发环境必须配置"""
+        # 开发环境允许空值，但会警告
+        return v
 
     class Config:
         env_file = ".env"

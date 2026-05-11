@@ -4,11 +4,13 @@ FastAPI 应用，提供统一的 Agent 调用接口
 """
 import os
 import logging
+import time
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, Depends, HTTPException, Query
+from fastapi import FastAPI, Depends, HTTPException, Query, Body, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -17,6 +19,7 @@ from app.core.memory import MemoryManager
 from app.core.agent_router import agent_router
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
+from app.core.llm_client import llm_client
 from app.schemas.chat_schema import ChatRequest, ChatResponse
 from app.schemas.agent_schema import AgentListResponse, AgentInfo
 from app.schemas.session_schema import SessionListResponse, SessionInfo, MessageListResponse, MessageInfo
@@ -29,6 +32,17 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+# 请求计时中间件
+async def request_timing_middleware(request: Request, call_next):
+    """记录请求耗时"""
+    start_time = time.time()
+    response = await call_next(request)
+    process_time = time.time() - start_time
+    response.headers["X-Process-Time"] = str(round(process_time, 3))
+    logger.info("{} {} - {:.3f}s".format(request.method, request.url.path, process_time))
+    return response
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
@@ -37,11 +51,15 @@ async def lifespan(app: FastAPI):
     await init_db()
     logger.info("数据库初始化完成")
 
+    # 验证 API Key 配置
+    if not settings.llm_api_key and settings.app_env != "development":
+        logger.warning("LLM_API_KEY 未配置，LLM 功能将不可用")
+
     # 注册所有 Agent
     logger.info("正在注册 Agent...")
     from app.agents import register_all_agents
     register_all_agents()
-    logger.info(f"已注册 {agent_router.registry.count()} 个 Agent")
+    logger.info("已注册 {} 个 Agent".format(agent_router.registry.count()))
 
     # 检查数据库连接
     db_ok = await check_db_connection()
@@ -53,7 +71,9 @@ async def lifespan(app: FastAPI):
     yield
 
     # 关闭时：清理资源
-    logger.info("应用正在关闭...")
+    logger.info("正在清理资源...")
+    await llm_client.close()
+    logger.info("应用已关闭")
 
 
 # 创建 FastAPI 应用
@@ -64,12 +84,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# 配置 CORS
+# 添加请求计时中间件
+app.middleware("http")(request_timing_middleware)
+
+# 配置 CORS - 使用配置文件中的域名列表
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -105,7 +128,7 @@ async def list_agents():
 
 @app.post("/chat", response_model=ChatResponse, tags=["聊天"])
 async def chat(
-    request: ChatRequest,
+    request: ChatRequest = Body(...),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -114,8 +137,22 @@ async def chat(
     - 如果指定 agent_code，则使用指定 Agent
     - 如果未指定 agent_code，则自动路由到合适的 Agent
     - 如果未指定 session_id，则创建新会话
-    """
+
+    输入限制：
+    - user_input 最大 {} 字符
+    """.format(settings.max_input_length)
     try:
+        # 验证输入长度
+        if len(request.user_input) > settings.max_input_length:
+            raise HTTPException(
+                status_code=400,
+                detail="输入内容过长，最大允许 {} 字符".format(settings.max_input_length)
+            )
+
+        # 验证必要字段
+        if not request.tenant_id or not request.user_id:
+            raise HTTPException(status_code=400, detail="tenant_id 和 user_id 必填")
+
         # 初始化记忆管理器
         memory_manager = MemoryManager(db)
 
