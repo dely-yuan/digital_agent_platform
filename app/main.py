@@ -80,9 +80,29 @@ async def lifespan(app: FastAPI):
 # 创建 FastAPI 应用
 app = FastAPI(
     title=settings.app_name,
-    description="数字岗 Agent 平台 - 多 Agent 统一调用服务",
+    description="""
+## 数字岗 Agent 平台
+
+多 Agent 统一调用服务，支持 27+ 业务 Agent 智能路由。
+
+### 主要功能
+- **智能路由**: 根据用户输入自动路由到合适的 Agent
+- **会话管理**: 支持多轮对话，会话记忆隔离
+- **多租户隔离**: tenant_id + user_id + agent_code + session_id 四维隔离
+
+### Agent 分类
+- **查询类**: 企业查询、产品知识、进度查询等
+- **生成类**: PPT生成、视频脚本、合同生成等
+- **管理类**: 客户登记、材料收集、会议记录等
+- **培训类**: 销售培训、业绩查询等
+
+### 使用方式
+POST /chat 发送聊天请求，系统自动路由并返回响应。
+""",
     version="1.0.0",
     lifespan=lifespan,
+    docs_url="/docs",
+    redoc_url="/redoc",
 )
 
 # 添加中间件（按执行顺序：error_handler -> rate_limit -> timing）
@@ -103,9 +123,13 @@ app.add_middleware(
 # ==================== 基础接口 ====================
 
 
-@app.get("/health", tags=["基础"])
+@app.get("/health", tags=["基础"], summary="健康检查", description="检查服务状态和数据库连接")
 async def health_check():
-    """健康检查接口"""
+    """
+    健康检查接口
+
+    返回服务状态、数据库连接状态和已注册 Agent 数量
+    """
     db_ok = await check_db_connection()
     return {
         "status": "healthy" if db_ok else "degraded",
@@ -116,9 +140,19 @@ async def health_check():
     }
 
 
-@app.get("/agents", response_model=AgentListResponse, tags=["Agent"])
+@app.get(
+    "/agents",
+    response_model=AgentListResponse,
+    tags=["Agent"],
+    summary="获取Agent列表",
+    description="返回所有已注册的 Agent 信息列表"
+)
 async def list_agents():
-    """获取所有 Agent 列表"""
+    """
+    获取所有 Agent 列表
+
+    返回系统中已注册的所有 Agent，包含代码、名称和描述
+    """
     agents = agent_router.list_agents()
     return AgentListResponse(
         total=len(agents),
@@ -129,17 +163,23 @@ async def list_agents():
 # ==================== 聊天接口 ====================
 
 
-@app.post("/chat", response_model=ChatResponse, tags=["聊天"])
+@app.post(
+    "/chat",
+    response_model=ChatResponse,
+    tags=["聊天"],
+    summary="统一聊天入口",
+    description="智能路由到合适的 Agent 并返回响应，支持会话连续对话"
+)
 async def chat(
-    request: ChatRequest = Body(...),
+    request: ChatRequest = Body(..., description="聊天请求参数"),
     db: AsyncSession = Depends(get_db),
 ):
     """
     统一聊天入口
 
-    - 如果指定 agent_code，则使用指定 Agent
-    - 如果未指定 agent_code，则自动路由到合适的 Agent
-    - 如果未指定 session_id，则创建新会话
+    - **智能路由**: 未指定 agent_code 时自动匹配合适的 Agent
+    - **会话连续**: 指定 session_id 可继续历史对话
+    - **多租户隔离**: tenant_id + user_id 四维隔离
 
     输入限制：
     - user_input 最大 {} 字符
@@ -249,20 +289,26 @@ async def chat(
 # ==================== 会话管理接口 ====================
 
 
-@app.get("/users/{user_id}/sessions", response_model=SessionListResponse, tags=["会话"])
+@app.get(
+    "/users/{user_id}/sessions",
+    response_model=SessionListResponse,
+    tags=["会话"],
+    summary="获取用户会话列表",
+    description="查询指定用户的会话历史，支持按 Agent 和状态过滤"
+)
 async def list_user_sessions(
     user_id: str,
-    tenant_id: str = Query(..., description="租户ID"),
+    tenant_id: str = Query(..., description="租户ID，必填"),
     agent_code: Optional[str] = Query(None, description="Agent代码过滤"),
-    status: Optional[str] = Query(None, description="状态过滤"),
-    limit: int = Query(50, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    status: Optional[str] = Query(None, description="状态过滤: active/closed"),
+    limit: int = Query(50, ge=1, le=100, description="返回数量限制"),
+    offset: int = Query(0, ge=0, description="分页偏移量"),
     db: AsyncSession = Depends(get_db),
 ):
     """
     获取用户会话列表
 
-    支持按 tenant_id 和 agent_code 过滤
+    支持按 tenant_id 和 agent_code 过滤，返回会话历史
     """
     try:
         memory_manager = MemoryManager(db)
@@ -302,19 +348,25 @@ async def list_user_sessions(
         raise HTTPException(status_code=500, detail="获取失败: {}".format(str(e)))
 
 
-@app.get("/sessions/{session_id}/messages", response_model=MessageListResponse, tags=["会话"])
+@app.get(
+    "/sessions/{session_id}/messages",
+    response_model=MessageListResponse,
+    tags=["会话"],
+    summary="获取会话消息历史",
+    description="查询指定会话的消息历史，必须验证租户和用户归属"
+)
 async def get_session_messages(
     session_id: str,
-    tenant_id: str = Query(..., description="租户ID"),
-    user_id: str = Query(..., description="用户ID"),
-    limit: int = Query(100, ge=1, le=500),
-    offset: int = Query(0, ge=0),
+    tenant_id: str = Query(..., description="租户ID，必填"),
+    user_id: str = Query(..., description="用户ID，必填"),
+    limit: int = Query(100, ge=1, le=500, description="返回数量限制"),
+    offset: int = Query(0, ge=0, description="分页偏移量"),
     db: AsyncSession = Depends(get_db),
 ):
     """
     获取会话消息列表
 
-    必须验证 tenant_id 和 user_id
+    必须验证 tenant_id 和 user_id，确保会话归属正确
     """
     try:
         memory_manager = MemoryManager(db)
