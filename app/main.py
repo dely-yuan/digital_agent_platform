@@ -1,0 +1,334 @@
+"""
+数字岗 Agent 平台 - 主入口
+FastAPI 应用，提供统一的 Agent 调用接口
+"""
+import os
+import logging
+from contextlib import asynccontextmanager
+from typing import Optional
+
+from fastapi import FastAPI, Depends, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.storage.db import init_db, get_db, check_db_connection
+from app.core.memory import MemoryManager
+from app.core.agent_router import agent_router
+from app.core.context import AgentContext
+from app.core.response import AgentResponse
+from app.schemas.chat_schema import ChatRequest, ChatResponse
+from app.schemas.agent_schema import AgentListResponse, AgentInfo
+from app.schemas.session_schema import SessionListResponse, SessionInfo, MessageListResponse, MessageInfo
+
+# 配置日志
+logging.basicConfig(
+    level=settings.log_level,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """应用生命周期管理"""
+    # 启动时：初始化数据库和注册 Agent
+    logger.info("正在初始化数据库...")
+    await init_db()
+    logger.info("数据库初始化完成")
+
+    # 注册所有 Agent
+    logger.info("正在注册 Agent...")
+    from app.agents import register_all_agents
+    register_all_agents()
+    logger.info(f"已注册 {agent_router.registry.count()} 个 Agent")
+
+    # 检查数据库连接
+    db_ok = await check_db_connection()
+    if db_ok:
+        logger.info("数据库连接正常")
+    else:
+        logger.warning("数据库连接异常")
+
+    yield
+
+    # 关闭时：清理资源
+    logger.info("应用正在关闭...")
+
+
+# 创建 FastAPI 应用
+app = FastAPI(
+    title=settings.app_name,
+    description="数字岗 Agent 平台 - 多 Agent 统一调用服务",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+# 配置 CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ==================== 基础接口 ====================
+
+
+@app.get("/health", tags=["基础"])
+async def health_check():
+    """健康检查接口"""
+    db_ok = await check_db_connection()
+    return {
+        "status": "healthy" if db_ok else "degraded",
+        "app_name": settings.app_name,
+        "version": "1.0.0",
+        "database": "connected" if db_ok else "disconnected",
+        "agents_count": agent_router.registry.count(),
+    }
+
+
+@app.get("/agents", response_model=AgentListResponse, tags=["Agent"])
+async def list_agents():
+    """获取所有 Agent 列表"""
+    agents = agent_router.list_agents()
+    return AgentListResponse(
+        total=len(agents),
+        agents=agents,
+    )
+
+
+# ==================== 聊天接口 ====================
+
+
+@app.post("/chat", response_model=ChatResponse, tags=["聊天"])
+async def chat(
+    request: ChatRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    统一聊天入口
+
+    - 如果指定 agent_code，则使用指定 Agent
+    - 如果未指定 agent_code，则自动路由到合适的 Agent
+    - 如果未指定 session_id，则创建新会话
+    """
+    try:
+        # 初始化记忆管理器
+        memory_manager = MemoryManager(db)
+
+        # 路由到合适的 Agent
+        agent = await agent_router.route(
+            user_input=request.user_input,
+            agent_code=request.agent_code,
+        )
+
+        # 获取或创建会话
+        session = await memory_manager.get_or_create_session(
+            tenant_id=request.tenant_id,
+            user_id=request.user_id,
+            agent_code=agent.agent_code,
+            session_id=request.session_id,
+            title=request.user_input[:50] if len(request.user_input) > 50 else request.user_input,
+        )
+
+        # 加载历史消息
+        history = await memory_manager.load_history(
+            tenant_id=request.tenant_id,
+            user_id=request.user_id,
+            agent_code=agent.agent_code,
+            session_id=session.session_id,
+        )
+
+        # 构建 Agent 上下文
+        context = AgentContext(
+            tenant_id=request.tenant_id,
+            user_id=request.user_id,
+            session_id=session.session_id,
+            agent_code=agent.agent_code,
+            user_input=request.user_input,
+            biz_params=request.biz_params,
+            history=history,
+            permissions=request.permissions,
+            source=request.source,
+        )
+
+        # 保存用户消息
+        await memory_manager.save_user_message(
+            tenant_id=request.tenant_id,
+            user_id=request.user_id,
+            agent_code=agent.agent_code,
+            session_id=session.session_id,
+            content=request.user_input,
+        )
+
+        # 执行 Agent
+        response: AgentResponse = await agent.run(context)
+
+        # 保存助手消息
+        await memory_manager.save_assistant_message(
+            tenant_id=request.tenant_id,
+            user_id=request.user_id,
+            agent_code=agent.agent_code,
+            session_id=session.session_id,
+            content=response.content,
+        )
+
+        # 记录运行日志
+        await memory_manager.log_agent_run(
+            tenant_id=request.tenant_id,
+            user_id=request.user_id,
+            agent_code=agent.agent_code,
+            session_id=session.session_id,
+            input_text=request.user_input,
+            output_text=response.content,
+            success=response.success,
+            error_message=response.error,
+        )
+
+        # 返回响应
+        return ChatResponse(
+            tenant_id=response.tenant_id,
+            user_id=response.user_id,
+            session_id=response.session_id,
+            agent_code=response.agent_code,
+            agent_name=response.agent_name,
+            content=response.content,
+            data=response.data,
+            success=response.success,
+            error=response.error,
+        )
+
+    except Exception as e:
+        logger.error(f"聊天处理失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"处理失败: {str(e)}")
+
+
+# ==================== 会话管理接口 ====================
+
+
+@app.get("/users/{user_id}/sessions", response_model=SessionListResponse, tags=["会话"])
+async def list_user_sessions(
+    user_id: str,
+    tenant_id: str = Query(..., description="租户ID"),
+    agent_code: Optional[str] = Query(None, description="Agent代码过滤"),
+    status: Optional[str] = Query(None, description="状态过滤"),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    获取用户会话列表
+
+    支持按 tenant_id 和 agent_code 过滤
+    """
+    try:
+        memory_manager = MemoryManager(db)
+        sessions, total = await memory_manager.list_user_sessions(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            agent_code=agent_code,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+
+        # 获取 Agent 名称
+        session_infos = []
+        for session in sessions:
+            agent = agent_router.registry.get(session.agent_code)
+            agent_name = agent.agent_name if agent else ""
+            session_infos.append(
+                SessionInfo(
+                    session_id=session.session_id,
+                    agent_code=session.agent_code,
+                    agent_name=agent_name,
+                    title=session.title,
+                    status=session.status,
+                    created_at=session.created_at,
+                    updated_at=session.updated_at,
+                )
+            )
+
+        return SessionListResponse(
+            total=total,
+            sessions=session_infos,
+        )
+
+    except Exception as e:
+        logger.error(f"获取会话列表失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"获取失败: {str(e)}")
+
+
+@app.get("/sessions/{session_id}/messages", response_model=MessageListResponse, tags=["会话"])
+async def get_session_messages(
+    session_id: str,
+    tenant_id: str = Query(..., description="租户ID"),
+    user_id: str = Query(..., description="用户ID"),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    获取会话消息列表
+
+    必须验证 tenant_id 和 user_id
+    """
+    try:
+        memory_manager = MemoryManager(db)
+
+        # 先验证会话归属
+        session = await memory_manager.get_session(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            session_id=session_id,
+        )
+
+        if not session:
+            raise HTTPException(status_code=404, detail="会话不存在或无权限访问")
+
+        # 获取消息列表
+        messages, total = await memory_manager.get_session_messages(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            session_id=session_id,
+            limit=limit,
+            offset=offset,
+        )
+
+        message_infos = [
+            MessageInfo(
+                id=msg.id,
+                role=msg.role,
+                content=msg.content,
+                created_at=msg.created_at,
+            )
+            for msg in messages
+        ]
+
+        return MessageListResponse(
+            total=total,
+            messages=message_infos,
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取消息列表失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"获取失败: {str(e)}")
+
+
+# ==================== 启动入口 ====================
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        "app.main:app",
+        host=settings.host,
+        port=settings.port,
+        reload=settings.debug,
+    )
