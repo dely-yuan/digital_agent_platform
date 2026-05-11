@@ -2,10 +2,11 @@
 企业查询助理 Agent
 用于查询企业信息、分析风险、提供销售建议
 """
+import re
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.enterprise_tools import (
     query_enterprise_info,
     analyze_enterprise_risk,
@@ -58,21 +59,23 @@ class EnterpriseQueryAgent(BaseAgent):
             sales_suggestions = await get_sales_suggestions(company_name)
 
             # 生成综合报告
-            report_prompt = f"""请根据以下企业信息，生成一份完整的企业分析报告，包括：
+            report_prompt = """请根据以下企业信息，生成一份完整的企业分析报告，包括：
 1. 企业基本信息概述
 2. 风险分析总结
 3. 销售切入建议
 
 企业基本信息：
-{enterprise_info}
+{}
 
 风险分析结果：
-{risk_analysis}
+{}
 
 销售建议：
-{sales_suggestions}
+{}
 
-请用专业、简洁的语言生成报告，便于销售人员使用。"""
+请用专业、简洁的语言生成报告，便于销售人员使用。""".format(
+                enterprise_info, risk_analysis, sales_suggestions
+            )
 
             report_content = await llm_client.chat(
                 messages=[{"role": "user", "content": report_prompt}],
@@ -89,11 +92,10 @@ class EnterpriseQueryAgent(BaseAgent):
                 },
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"企业查询失败: {str(e)}",
-            )
+            return self._build_error_response(context, "企业查询失败: {}".format(str(e)))
 
     def _extract_company_name(self, user_input: str) -> str:
         """从用户输入中提取企业名称"""
