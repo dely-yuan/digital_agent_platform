@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.material_tools import (
     get_material_template,
     check_material_status,
@@ -65,11 +65,10 @@ class MaterialCollectAgent(BaseAgent):
             else:
                 return await self._handle_checklist(context, material_type)
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"材料收集操作失败: {str(e)}",
-            )
+            return self._build_error_response(context, "材料收集操作失败: {}".format(str(e)))
 
     async def _handle_checklist(self, context: AgentContext, material_type: str) -> AgentResponse:
         """生成材料清单"""
@@ -94,15 +93,17 @@ class MaterialCollectAgent(BaseAgent):
         status_result = await check_material_status(project_id, material_type)
 
         # 生成状态报告
-        report_prompt = f"""请根据以下材料收集状态，生成一份清晰的状态报告：
+        report_prompt = """请根据以下材料收集状态，生成一份清晰的状态报告：
 
 材料状态：
-{status_result}
+{}
 
 请包括：
 1. 材料收集进度
 2. 缺失材料列表
-3. 下一步行动建议"""
+3. 下一步行动建议""".format(
+            status_result
+        )
 
         report_content = await llm_client.chat(
             messages=[{"role": "user", "content": report_prompt}],
@@ -132,7 +133,11 @@ class MaterialCollectAgent(BaseAgent):
         if result["success"]:
             return self._build_success_response(
                 context,
-                f"材料登记成功！\n\n项目ID：{project_id}\n材料名称：{material_name}\n登记时间：{result['register_time']}",
+                """材料登记成功！
+
+项目ID：{}
+材料名称：{}
+登记时间：{}""".format(project_id, material_name, result['register_time']),
                 data=result,
             )
         else:

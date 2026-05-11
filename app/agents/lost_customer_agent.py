@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.customer_tools import get_lost_customer_records, analyze_lost_customer
 
 
@@ -49,19 +49,21 @@ class LostCustomerAgent(BaseAgent):
             analysis_result = await analyze_lost_customer(customer_id)
 
             # 生成分析报告
-            report_prompt = f"""请根据以下信息，生成一份详细的未成交客户分析报告：
+            report_prompt = """请根据以下信息，生成一份详细的未成交客户分析报告：
 
 客户信息：
-{customer_records}
+{}
 
 分析结果：
-{analysis_result}
+{}
 
 请包括：
 1. 客户基本情况概述
 2. 未成交原因分析
 3. 挽回策略建议
-4. 下一步行动计划"""
+4. 下一步行动计划""".format(
+                customer_records, analysis_result
+            )
 
             report_content = await llm_client.chat(
                 messages=[{"role": "user", "content": report_prompt}],
@@ -77,11 +79,10 @@ class LostCustomerAgent(BaseAgent):
                 },
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"未成交客户分析失败: {str(e)}",
-            )
+            return self._build_error_response(context, "未成交客户分析失败: {}".format(str(e)))
 
     def _extract_customer_id(self, user_input: str) -> str:
         """从用户输入中提取客户ID"""

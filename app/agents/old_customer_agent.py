@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.customer_tools import get_old_customer_records, analyze_old_customer_opportunities
 
 
@@ -49,19 +49,21 @@ class OldCustomerAgent(BaseAgent):
             opportunities = await analyze_old_customer_opportunities(customer_id)
 
             # 生成分析报告
-            report_prompt = f"""请根据以下信息，生成一份详细的老客户挖掘分析报告：
+            report_prompt = """请根据以下信息，生成一份详细的老客户挖掘分析报告：
 
 客户合作历史：
-{customer_records}
+{}
 
 挖掘机会分析：
-{opportunities}
+{}
 
 请包括：
 1. 客户合作历史概述
 2. 挖掘机会分析（复购、增购、交叉销售）
 3. 具体行动建议
-4. 预期收益评估"""
+4. 预期收益评估""".format(
+                customer_records, opportunities
+            )
 
             report_content = await llm_client.chat(
                 messages=[{"role": "user", "content": report_prompt}],
@@ -77,11 +79,10 @@ class OldCustomerAgent(BaseAgent):
                 },
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"老客户挖掘分析失败: {str(e)}",
-            )
+            return self._build_error_response(context, "老客户挖掘分析失败: {}".format(str(e)))
 
     def _extract_customer_id(self, user_input: str) -> str:
         """从用户输入中提取客户ID"""

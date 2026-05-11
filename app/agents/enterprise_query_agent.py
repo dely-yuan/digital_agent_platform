@@ -100,7 +100,6 @@ class EnterpriseQueryAgent(BaseAgent):
     def _extract_company_name(self, user_input: str) -> str:
         """从用户输入中提取企业名称"""
         # 简单提取：查找包含"公司"或"企业"的字符串
-        import re
         patterns = [
             r'(.{2,30}公司)',
             r'(.{2,30}企业)',
