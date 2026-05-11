@@ -5,8 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
-from app.tools.report_tools import generate_weekly_summary
+from app.core.llm_client import llm_client, LLMError
 
 
 class DailyReportAgent(BaseAgent):
@@ -57,17 +56,16 @@ class DailyReportAgent(BaseAgent):
                 # 根系统数据生成日报
                 return await self._generate_from_data(context, type_name)
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"日报生成失败: {str(e)}",
-            )
+            return self._build_error_response(context, "日报生成失败: {}".format(str(e)))
 
     async def _generate_from_content(self, context: AgentContext, type_name: str, user_content: str) -> AgentResponse:
         """根据用户提供的内容生成日报"""
-        format_prompt = f"""请根据以下内容，生成一份格式化的{type_name}：
+        format_prompt = """请根据以下内容，生成一份格式化的{}：
 
-用户内容：{user_content}
+用户内容：{}
 
 请包括：
 1. 今日工作概述
@@ -76,7 +74,9 @@ class DailyReportAgent(BaseAgent):
 4. 遇到的问题
 5. 明日计划
 
-请用清晰的格式输出。"""
+请用清晰的格式输出。""".format(
+            type_name, user_content
+        )
 
         formatted_content = await llm_client.chat(
             messages=[{"role": "user", "content": format_prompt}],
@@ -95,7 +95,7 @@ class DailyReportAgent(BaseAgent):
         user_id = context.user_id
 
         # 生成日报提示
-        generate_prompt = f"""请为用户生成一份{type_name}模板，用户ID：{user_id}
+        generate_prompt = """请为用户生成一份{}模板，用户ID：{}
 
 请包括：
 1. 今日工作概述（模板）
@@ -104,7 +104,9 @@ class DailyReportAgent(BaseAgent):
 4. 问题与支持需求
 5. 明日工作计划
 
-由于这是模板，请提示用户补充具体内容。"""
+由于这是模板，请提示用户补充具体内容。""".format(
+            type_name, user_id
+        )
 
         template_content = await llm_client.chat(
             messages=[{"role": "user", "content": generate_prompt}],

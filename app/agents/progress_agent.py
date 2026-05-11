@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.progress_tools import query_progress, register_progress, query_customer_progress
 
 
@@ -44,11 +44,10 @@ class ProgressAgent(BaseAgent):
                 # 默认查询
                 return await self._handle_query(context)
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"进度操作失败: {str(e)}",
-            )
+            return self._build_error_response(context, "进度操作失败: {}".format(str(e)))
 
     async def _handle_query(self, context: AgentContext) -> AgentResponse:
         """处理进度查询"""
@@ -69,16 +68,18 @@ class ProgressAgent(BaseAgent):
             )
 
         # 生成进度报告
-        report_prompt = f"""请根据以下进度数据，生成一份清晰的进度报告：
+        report_prompt = """请根据以下进度数据，生成一份清晰的进度报告：
 
 进度数据：
-{progress_data}
+{}
 
 请包括：
 1. 项目/客户基本信息
 2. 当前进度状态
 3. 各阶段完成情况
-4. 下一步行动建议"""
+4. 下一步行动建议""".format(
+            progress_data
+        )
 
         report_content = await llm_client.chat(
             messages=[{"role": "user", "content": report_prompt}],
@@ -110,14 +111,16 @@ class ProgressAgent(BaseAgent):
 
         # 生成确认消息
         if result["success"]:
-            content = f"""进度登记成功！
+            content = """进度登记成功！
 
-项目ID：{project_id}
-阶段：{stage}
-状态：{status}
-进度：{progress}%
-备注：{notes or '无'}
-登记时间：{result['register_time']}"""
+项目ID：{}
+阶段：{}
+状态：{}
+进度：{}%
+备注：{}
+登记时间：{}""".format(
+                project_id, stage, status, progress, notes or '无', result['register_time']
+            )
         else:
             content = "进度登记失败，请检查输入信息"
 

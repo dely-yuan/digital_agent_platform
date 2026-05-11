@@ -7,7 +7,7 @@ from typing import Optional
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.storage.models import SalesTrainingRecord
 from sqlalchemy import select
 
@@ -60,8 +60,10 @@ class SalesTrainingAgent(BaseAgent):
             # 继续对练
             return await self._continue_training(context, history, current_round)
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(context, f"销售对练失败: {str(e)}")
+            return self._build_error_response(context, "销售对练失败: {}".format(str(e)))
 
     async def _start_training(self, context: AgentContext) -> AgentResponse:
         """开始销售对练"""
@@ -71,9 +73,9 @@ class SalesTrainingAgent(BaseAgent):
         difficulty = context.biz_params.get("difficulty", "中等") if context.biz_params else "中等"
 
         # 初始化客户角色
-        init_prompt = f"""你是一位{customer_type}，正在接受一位销售人员的推销。
-推销的产品/服务是：{scenario}
-难度级别：{difficulty}
+        init_prompt = """你是一位{}，正在接受一位销售人员的推销。
+推销的产品/服务是：{}
+难度级别：{}
 
 你需要：
 1. 表现出真实的客户反应和疑问
@@ -82,7 +84,9 @@ class SalesTrainingAgent(BaseAgent):
 4. 给销售人员锻炼的机会
 
 请开始对话，首先说出你作为客户的开场白（例如：你好，有什么事吗？或者表现得稍微不耐烦）。
-只输出你的开场白，不要输出其他内容。"""
+只输出你的开场白，不要输出其他内容。""".format(
+            customer_type, scenario, difficulty
+        )
 
         customer_response = await llm_client.chat(
             messages=[{"role": "user", "content": init_prompt}],
@@ -91,20 +95,22 @@ class SalesTrainingAgent(BaseAgent):
 
         return self._build_success_response(
             context,
-            f"""【销售对练开始】
+            """【销售对练开始】
 
-场景：{scenario}
-客户类型：{customer_type}
-难度：{difficulty}
+场景：{}
+客户类型：{}
+难度：{}
 当前轮数：1/20
 
 ---
 
-客户：{customer_response}
+客户：{}
 
 ---
 
-提示：作为销售人员，请开始你的开场介绍。""",
+提示：作为销售人员，请开始你的开场介绍。""".format(
+                scenario, customer_type, difficulty, customer_response
+            ),
             data={
                 "scenario": scenario,
                 "customer_type": customer_type,
@@ -120,17 +126,17 @@ class SalesTrainingAgent(BaseAgent):
         messages = []
         for msg in history[-10:]:  # 取最近10条
             if msg["role"] == "user":
-                messages.append({"role": "assistant", "content": f"销售：{msg['content']}"})
+                messages.append({"role": "assistant", "content": "销售：{}".format(msg['content'])})
             else:
-                messages.append({"role": "user", "content": f"客户：{msg['content']}"})
+                messages.append({"role": "user", "content": "客户：{}".format(msg['content'])})
 
         # 添加用户最新的输入作为销售的话
         user_input = context.user_input
-        messages.append({"role": "assistant", "content": f"销售：{user_input}"})
+        messages.append({"role": "assistant", "content": "销售：{}".format(user_input)})
 
         # 让模型扮演客户回应
-        continue_prompt = f"""你是客户，正在与一位销售人员进行对话。
-当前是第{current_round + 1}轮对话（共20轮）。
+        continue_prompt = """你是客户，正在与一位销售人员进行对话。
+当前是第{}轮对话（共20轮）。
 
 你需要：
 1. 根据销售人员的话做出真实的客户反应
@@ -138,7 +144,9 @@ class SalesTrainingAgent(BaseAgent):
 3. 如果销售人员表现得好，可以逐渐表现出兴趣
 4. 如果销售人员表现不好，可以表现出不耐烦
 
-请回应销售人员的话，只输出你的回应内容。"""
+请回应销售人员的话，只输出你的回应内容。""".format(
+            current_round + 1
+        )
 
         messages.insert(0, {"role": "system", "content": continue_prompt})
 
@@ -156,15 +164,17 @@ class SalesTrainingAgent(BaseAgent):
 
         return self._build_success_response(
             context,
-            f"""【第{next_round}/20轮】
+            """【第{}/20轮】
 
 ---
 
-客户：{customer_response}
+客户：{}
 
----{hint}
+---{}
 
-请继续作为销售人员回应客户。""",
+请继续作为销售人员回应客户。""".format(
+                next_round, customer_response, hint
+            ),
             data={
                 "round_count": next_round,
                 "customer_response": customer_response,
@@ -175,15 +185,18 @@ class SalesTrainingAgent(BaseAgent):
         """评估销售对练结果"""
         # 构建完整对话内容
         conversation = "\n".join([
-            f"{msg['role'] == 'user' and '销售' or '客户'}：{msg['content']}"
+            "{}：{}".format(
+                msg['role'] == 'user' and '销售' or '客户',
+                msg['content']
+            )
             for msg in history
         ])
 
         # 评分提示
-        evaluate_prompt = f"""请对以下销售对话进行评分评估：
+        evaluate_prompt = """请对以下销售对话进行评分评估：
 
 对话内容：
-{conversation}
+{}
 
 请从以下5个维度评分（每个维度0-20分）：
 
@@ -218,7 +231,9 @@ class SalesTrainingAgent(BaseAgent):
   "feedback": "综合评价和改进建议"
 }
 
-只返回JSON，不要其他内容。"""
+只返回JSON，不要其他内容。""".format(
+            conversation
+        )
 
         evaluation_result = await llm_client.chat(
             messages=[{"role": "user", "content": evaluate_prompt}],
@@ -248,25 +263,33 @@ class SalesTrainingAgent(BaseAgent):
             }
 
         # 格式化评分报告
-        report = f"""【销售对练评分报告】
+        report = """【销售对练评分报告】
 
-总分：{scores.get('total_score', 0)}/100
+总分：{}/100
 
 ---
 
 各维度评分：
 
-1. 需求挖掘：{scores.get('need_discovery', 0)}/20
-2. 产品表达：{scores.get('product_expression', 0)}/20
-3. 异议处理：{scores.get('objection_handling', 0)}/20
-4. 成交推进：{scores.get('closing_progress', 0)}/20
-5. 专业度：{scores.get('professionalism', 0)}/20
+1. 需求挖掘：{}/20
+2. 产品表达：{}/20
+3. 异议处理：{}/20
+4. 成交推进：{}/20
+5. 专业度：{}/20
 
 ---
 
 综合评价：
 
-{scores.get('feedback', '无')}"""
+{}""".format(
+            scores.get('total_score', 0),
+            scores.get('need_discovery', 0),
+            scores.get('product_expression', 0),
+            scores.get('objection_handling', 0),
+            scores.get('closing_progress', 0),
+            scores.get('professionalism', 0),
+            scores.get('feedback', '无')
+        )
 
         return self._build_success_response(
             context,
@@ -277,14 +300,3 @@ class SalesTrainingAgent(BaseAgent):
                 "evaluation_complete": True,
             },
         )
-
-    def _get_score_level(self, score: int) -> str:
-        """获取分数等级"""
-        if score >= 80:
-            return "优秀"
-        elif score >= 60:
-            return "良好"
-        elif score >= 40:
-            return "一般"
-        else:
-            return "需要改进"

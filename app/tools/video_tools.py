@@ -79,7 +79,7 @@ async def generate_video_storyboard(script: dict) -> dict:
         frame = {
             "scene_num": scene["scene_num"],
             "duration": scene["duration"],
-            "visual_description": f"{scene['visual']}的画面展示",
+            "visual_description": "{}的画面展示".format(scene['visual']),
             "camera": _suggest_camera(scene["type"]),
             "transition": _suggest_transition(scene["scene_num"]),
             "audio_type": "配音+背景音乐",
