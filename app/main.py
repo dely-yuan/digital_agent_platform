@@ -20,6 +20,7 @@ from app.core.agent_router import agent_router
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
 from app.core.llm_client import llm_client
+from app.core.middleware import rate_limit_middleware, error_handler_middleware
 from app.schemas.chat_schema import ChatRequest, ChatResponse
 from app.schemas.agent_schema import AgentListResponse, AgentInfo
 from app.schemas.session_schema import SessionListResponse, SessionInfo, MessageListResponse, MessageInfo
@@ -84,7 +85,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# 添加请求计时中间件
+# 添加中间件（按执行顺序：error_handler -> rate_limit -> timing）
+app.middleware("http")(error_handler_middleware)
+app.middleware("http")(rate_limit_middleware)
 app.middleware("http")(request_timing_middleware)
 
 # 配置 CORS - 使用配置文件中的域名列表
