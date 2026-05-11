@@ -167,19 +167,19 @@ async def generate_material_checklist(material_type: str) -> dict:
     template = await get_material_template(material_type)
 
     checklist = []
-    checklist.append(f"【{material_type}材料收集清单】")
+    checklist.append("【{}材料收集清单】".format(material_type))
     checklist.append("")
     checklist.append("必交材料：")
     for i, mat in enumerate(template["required_materials"], 1):
-        note = f"（{mat.get('note', '')}）" if mat.get("note") else ""
-        checklist.append(f"{i}. {mat['name']} {note}")
+        note = "（{}）".format(mat.get('note', '')) if mat.get("note") else ""
+        checklist.append("{}. {} {}".format(i, mat['name'], note))
 
     if template["optional_materials"]:
         checklist.append("")
         checklist.append("可选材料：")
         for i, mat in enumerate(template["optional_materials"], 1):
-            note = f"（{mat.get('note', '')}）" if mat.get("note") else ""
-            checklist.append(f"{i}. {mat['name']} {note}")
+            note = "（{}）".format(mat.get('note', '')) if mat.get("note") else ""
+            checklist.append("{}. {} {}".format(i, mat['name'], note))
 
     checklist.append("")
     checklist.append("注意事项：")

@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.contract_tools import review_contract, query_contract, generate_contract
 
 
@@ -46,11 +46,10 @@ class ContractAgent(BaseAgent):
                 # 默认查询
                 return await self._handle_query(context)
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"合同操作失败: {str(e)}",
-            )
+            return self._build_error_response(context, "合同操作失败: {}".format(str(e)))
 
     async def _handle_review(self, context: AgentContext) -> AgentResponse:
         """处理合同审查"""
@@ -66,16 +65,18 @@ class ContractAgent(BaseAgent):
         review_result = await review_contract(contract_content)
 
         # 生成审查报告
-        report_prompt = f"""请根据以下合同审查结果，生成一份详细的审查报告：
+        report_prompt = """请根据以下合同审查结果，生成一份详细的审查报告：
 
 审查结果：
-{review_result}
+{}
 
 请包括：
 1. 风险等级评估
 2. 主要风险点分析
 3. 缺失条款提示
-4. 不合理条款修改建议"""
+4. 不合理条款修改建议""".format(
+            review_result
+        )
 
         report_content = await llm_client.chat(
             messages=[{"role": "user", "content": report_prompt}],
@@ -102,12 +103,14 @@ class ContractAgent(BaseAgent):
         contract_info = await query_contract(contract_id)
 
         # 生成查询结果
-        report_prompt = f"""请根据以下合同信息，生成一份清晰的合同查询结果：
+        report_prompt = """请根据以下合同信息，生成一份清晰的合同查询结果：
 
 合同信息：
-{contract_info}
+{}
 
-请用清晰的格式输出合同基本信息、付款状态和里程碑进度。"""
+请用清晰的格式输出合同基本信息、付款状态和里程碑进度。""".format(
+            contract_info
+        )
 
         report_content = await llm_client.chat(
             messages=[{"role": "user", "content": report_prompt}],
@@ -146,12 +149,14 @@ class ContractAgent(BaseAgent):
 
             return self._build_success_response(
                 context,
-                f"""合同生成需要以下信息：
+                """合同生成需要以下信息：
 
 缺失信息：
-{chr(10).join(f'- {m}' for m in missing)}
+{}
 
-请提供完整信息后重新请求生成合同。""",
+请提供完整信息后重新请求生成合同。""".format(
+                    "\n".join("- " + m for m in missing)
+                ),
                 data={"missing_fields": missing, "current_params": biz_params},
             )
 
@@ -169,25 +174,29 @@ class ContractAgent(BaseAgent):
         if contract_result.get("missing_fields"):
             return self._build_success_response(
                 context,
-                f"""合同框架已生成，但以下信息缺失：
+                """合同框架已生成，但以下信息缺失：
 
-{contract_result['missing_fields']}
+{}
 
-请补充缺失信息后重新生成。""",
+请补充缺失信息后重新生成。""".format(
+                    contract_result['missing_fields']
+                ),
                 data=contract_result,
             )
 
         return self._build_success_response(
             context,
-            f"""合同已生成：
+            """合同已生成：
 
-合同类型：{contract_type}
-合同金额：{amount}元
-甲方：{party_a.get('name')}
-乙方：{party_b.get('name')}
+合同类型：{}
+合同金额：{}元
+甲方：{}
+乙方：{}
 
 合同内容：
-{contract_result['contract_content']}""",
+{}""".format(
+                contract_type, amount, party_a.get('name'), party_b.get('name'), contract_result['contract_content']
+            ),
             data=contract_result,
         )
 

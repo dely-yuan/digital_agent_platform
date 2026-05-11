@@ -19,7 +19,7 @@ async def query_enterprise_info(company_name: str) -> dict:
     # TODO: 对接真实的企业查询 API
     return {
         "company_name": company_name,
-        "credit_code": f"模拟统一社会信用代码: {hash(company_name) % 10000000000}",
+        "credit_code": "模拟统一社会信用代码: {}".format(hash(company_name) % 10000000000),
         "legal_person": "张三",
         "registered_capital": "1000万元人民币",
         "establish_date": "2020-01-01",

@@ -50,5 +50,5 @@ async def check_db_connection() -> bool:
             await session.execute(text("SELECT 1"))
         return True
     except Exception as e:
-        print(f"数据库连接失败: {e}")
+        logger.error("数据库连接失败: {}".format(str(e)))
         return False
