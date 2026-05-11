@@ -239,8 +239,8 @@ async def chat(
         )
 
     except Exception as e:
-        logger.error(f"聊天处理失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"处理失败: {str(e)}")
+        logger.error("聊天处理失败: {}".format(str(e)))
+        raise HTTPException(status_code=500, detail="处理失败: {}".format(str(e)))
 
 
 # ==================== 会话管理接口 ====================
@@ -295,8 +295,8 @@ async def list_user_sessions(
         )
 
     except Exception as e:
-        logger.error(f"获取会话列表失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"获取失败: {str(e)}")
+        logger.error("获取会话列表失败: {}".format(str(e)))
+        raise HTTPException(status_code=500, detail="获取失败: {}".format(str(e)))
 
 
 @app.get("/sessions/{session_id}/messages", response_model=MessageListResponse, tags=["会话"])
@@ -353,8 +353,8 @@ async def get_session_messages(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"获取消息列表失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"获取失败: {str(e)}")
+        logger.error("获取消息列表失败: {}".format(str(e)))
+        raise HTTPException(status_code=500, detail="获取失败: {}".format(str(e)))
 
 
 # ==================== 启动入口 ====================

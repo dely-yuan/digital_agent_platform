@@ -2,11 +2,11 @@
 客户登记助理 Agent
 登记客户基本信息
 """
+import re
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
-from typing import Optional
+from app.core.llm_client import llm_client, LLMError
 
 
 class CustomerRegisterAgent(BaseAgent):
@@ -45,9 +45,9 @@ class CustomerRegisterAgent(BaseAgent):
             if missing_fields:
                 return self._build_success_response(
                     context,
-                    f"""请提供以下必要信息来完成客户登记：
+                    """请提供以下必要信息来完成客户登记：
 
-缺失字段：{', '.join(missing_fields)}
+缺失字段：{}
 
 请按以下格式提供：
 - 企业名称：xxx
@@ -58,21 +58,23 @@ class CustomerRegisterAgent(BaseAgent):
 - 企业地址
 - 所属行业
 - 客户来源
-- 备注""",
+- 备注""".format(", ".join(missing_fields)),
                     data={"missing_fields": missing_fields, "current_info": customer_info},
                 )
 
             # 模拟保存客户信息
             # MVP: 仅返回确认信息
-            customer_id = f"C{hash(customer_info['company_name']) % 100000:05d}"
+            customer_id = "C{:05d}".format(hash(customer_info['company_name']) % 100000)
 
             # 生成登记确认
-            confirm_prompt = f"""请根据以下客户信息，生成一份登记确认信息：
+            confirm_prompt = """请根据以下客户信息，生成一份登记确认信息：
 
 客户信息：
-{customer_info}
+{}
 
-请用清晰的格式输出客户登记信息，并提示用户确认。"""
+请用清晰的格式输出客户登记信息，并提示用户确认。""".format(
+                customer_info
+            )
 
             confirm_content = await llm_client.chat(
                 messages=[{"role": "user", "content": confirm_prompt}],
@@ -89,18 +91,17 @@ class CustomerRegisterAgent(BaseAgent):
                 },
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"客户登记失败: {str(e)}",
-            )
+            return self._build_error_response(context, "客户登记失败: {}".format(str(e)))
 
     async def _extract_customer_info(self, user_input: str) -> dict:
         """从用户输入中提取客户信息"""
         # 使用 LLM 提取结构化信息
-        extract_prompt = f"""请从以下文本中提取客户信息，返回 JSON 格式：
+        extract_prompt = """请从以下文本中提取客户信息，返回 JSON 格式：
 
-文本：{user_input}
+文本：{}
 
 请提取以下字段（如果存在）：
 - company_name: 企业名称
@@ -111,7 +112,9 @@ class CustomerRegisterAgent(BaseAgent):
 - source: 来源
 - notes: 备注
 
-只返回 JSON 格式，不要其他内容。"""
+只返回 JSON 格式，不要其他内容。""".format(
+            user_input
+        )
 
         try:
             response = await llm_client.chat(

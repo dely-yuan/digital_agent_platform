@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.video_tools import (
     generate_video_script,
     generate_video_storyboard,
@@ -50,22 +50,24 @@ class VideoAgent(BaseAgent):
             storyboard = await generate_video_storyboard(script)
 
             # 生成口播文案
-            scriptwriting_prompt = f"""请根据以下视频脚本和分镜，生成完整的口播文案：
+            scriptwriting_prompt = """请根据以下视频脚本和分镜，生成完整的口播文案：
 
-主题：{topic}
-时长：{duration}秒
-风格：{style}
+主题：{}
+时长：{}秒
+风格：{}
 
 脚本结构：
-{script}
+{}
 
 分镜详情：
-{storyboard}
+{}
 
 请为每个场景生成：
 1. 口播文案（适合视频时长）
 2. 画面建议
-3. 字幕内容"""
+3. 字幕内容""".format(
+                topic, duration, style, script, storyboard
+            )
 
             scriptwriting_content = await llm_client.chat(
                 messages=[{"role": "user", "content": scriptwriting_prompt}],
@@ -81,11 +83,10 @@ class VideoAgent(BaseAgent):
                 },
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"视频脚本生成失败: {str(e)}",
-            )
+            return self._build_error_response(context, "视频脚本生成失败: {}".format(str(e)))
 
     def _extract_topic(self, user_input: str) -> str:
         """从用户输入中提取视频主题"""

@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.report_tools import generate_performance_report
 
 
@@ -42,16 +42,18 @@ class PerformanceAgent(BaseAgent):
             performance_data = await generate_performance_report(user_id, period)
 
             # 生成分析报告
-            report_prompt = f"""请根据以下绩效数据，生成一份详细的绩效分析报告：
+            report_prompt = """请根据以下绩效数据，生成一份详细的绩效分析报告：
 
 绩效数据：
-{performance_data}
+{}
 
 请包括：
 1. 绩效指标概述
 2. 排名情况分析
 3. 优势与不足分析
-4. 改进建议"""
+4. 改进建议""".format(
+                performance_data
+            )
 
             report_content = await llm_client.chat(
                 messages=[{"role": "user", "content": report_prompt}],
@@ -64,8 +66,7 @@ class PerformanceAgent(BaseAgent):
                 data=performance_data,
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"绩效分析失败: {str(e)}",
-            )
+            return self._build_error_response(context, "绩效分析失败: {}".format(str(e)))

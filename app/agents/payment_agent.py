@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.payment_tools import analyze_payment, get_payment_records
 
 
@@ -44,16 +44,18 @@ class PaymentAgent(BaseAgent):
                 payment_data = await analyze_payment(tenant_id, user_id)
 
             # 生成分析报告
-            report_prompt = f"""请根据以下回款数据，生成一份详细的回款分析报告：
+            report_prompt = """请根据以下回款数据，生成一份详细的回款分析报告：
 
 回款数据：
-{payment_data}
+{}
 
 请包括：
 1. 回款概况（总额、已收、未收）
 2. 逾期情况分析
 3. 风险客户识别
-4. 催收策略建议"""
+4. 催收策略建议""".format(
+                payment_data
+            )
 
             report_content = await llm_client.chat(
                 messages=[{"role": "user", "content": report_prompt}],
@@ -66,8 +68,7 @@ class PaymentAgent(BaseAgent):
                 data=payment_data,
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"回款分析失败: {str(e)}",
-            )
+            return self._build_error_response(context, "回款分析失败: {}".format(str(e)))

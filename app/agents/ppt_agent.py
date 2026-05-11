@@ -5,7 +5,7 @@ PPT生成助理 Agent
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.ppt_tools import generate_ppt_outline, generate_ppt_content, generate_ppt_file
 
 
@@ -45,21 +45,23 @@ class PPTAgent(BaseAgent):
             ppt_content = await generate_ppt_content(outline)
 
             # 生成文字描述
-            content_prompt = f"""请根据以下PPT大纲和内容结构，生成一份完整的PPT制作指南：
+            content_prompt = """请根据以下PPT大纲和内容结构，生成一份完整的PPT制作指南：
 
-主题：{topic}
-目标受众：{target}
+主题：{}
+目标受众：{}
 
 大纲结构：
-{outline}
+{}
 
 详细内容：
-{ppt_content}
+{}
 
 请生成：
 1. 每页PPT的详细内容建议（标题、要点、图表类型）
 2. 整体设计风格建议
-3. 制作注意事项"""
+3. 制作注意事项""".format(
+                topic, target, outline, ppt_content
+            )
 
             guide_content = await llm_client.chat(
                 messages=[{"role": "user", "content": content_prompt}],
@@ -75,11 +77,10 @@ class PPTAgent(BaseAgent):
                 },
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"PPT生成失败: {str(e)}",
-            )
+            return self._build_error_response(context, "PPT生成失败: {}".format(str(e)))
 
     def _extract_topic(self, user_input: str) -> str:
         """从用户输入中提取PPT主题"""

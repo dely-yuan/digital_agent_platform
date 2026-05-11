@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 
 
 class MeetingAgent(BaseAgent):
@@ -39,11 +39,11 @@ class MeetingAgent(BaseAgent):
                 meeting_content = context.user_input
 
             # 生成会议纪要
-            summary_prompt = f"""请根据以下会议内容，生成一份完整的会议纪要：
+            summary_prompt = """请根据以下会议内容，生成一份完整的会议纪要：
 
-会议标题：{meeting_title or '（未知）'}
-参会人员：{participants or '（未知）'}
-会议内容：{meeting_content}
+会议标题：{}
+参会人员：{}
+会议内容：{}
 
 请包括以下部分：
 
@@ -66,7 +66,11 @@ class MeetingAgent(BaseAgent):
 
 五、下次会议安排（如有）
 
-请用清晰的格式输出，便于查阅和跟踪。"""
+请用清晰的格式输出，便于查阅和跟踪。""".format(
+                meeting_title or '（未知）',
+                participants or '（未知）',
+                meeting_content
+            )
 
             summary_content = await llm_client.chat(
                 messages=[{"role": "user", "content": summary_prompt}],
@@ -83,8 +87,7 @@ class MeetingAgent(BaseAgent):
                 },
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"会议内容总结失败: {str(e)}",
-            )
+            return self._build_error_response(context, "会议内容总结失败: {}".format(str(e)))

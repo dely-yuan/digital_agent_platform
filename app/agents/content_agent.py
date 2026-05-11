@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.knowledge_tools import convert_to_knowledge_entry
 
 
@@ -40,8 +40,10 @@ class ContentAgent(BaseAgent):
             else:
                 return await self._handle_scriptwriting(context, content_type)
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(context, f"内容生成失败: {str(e)}")
+            return self._build_error_response(context, "内容生成失败: {}".format(str(e)))
 
     async def _handle_scriptwriting(self, context: AgentContext, content_type: str) -> AgentResponse:
         """处理口播内容生成"""
@@ -52,19 +54,21 @@ class ContentAgent(BaseAgent):
         duration = context.biz_params.get("duration", 30) if context.biz_params else 30
         target = context.biz_params.get("target", "短视频观众") if context.biz_params else "短视频观众"
 
-        script_prompt = f"""请根据以下要求，生成一份专业的口播文案：
+        script_prompt = """请根据以下要求，生成一份专业的口播文案：
 
-主题：{topic}
-时长：{duration}秒
-目标受众：{target}
-内容类型：{content_type}
+主题：{}
+时长：{}秒
+目标受众：{}
+内容类型：{}
 
 请包括：
 1. 开场白（吸引注意力）
 2. 正文内容（核心信息）
 3. 结尾（引导行动）
 
-要求：语言流畅自然，适合口播"""
+要求：语言流畅自然，适合口播""".format(
+            topic, duration, target, content_type
+        )
 
         script_content = await llm_client.chat(
             messages=[{"role": "user", "content": script_prompt}],
@@ -87,10 +91,12 @@ class ContentAgent(BaseAgent):
             return self._build_error_response(context, "请提供产品名称和产品描述")
 
         if not features:
-            extract_prompt = f"""请从以下产品描述中提取产品特性：
-产品名称：{product_name}
-产品描述：{product_description}
-请返回3-5个关键特性，用逗号分隔。"""
+            extract_prompt = """请从以下产品描述中提取产品特性：
+产品名称：{}
+产品描述：{}
+请返回3-5个关键特性，用逗号分隔。""".format(
+                product_name, product_description
+            )
             features_str = await llm_client.chat(
                 messages=[{"role": "user", "content": extract_prompt}],
                 temperature=0.3,
@@ -105,11 +111,11 @@ class ContentAgent(BaseAgent):
 
         return self._build_success_response(
             context,
-            f"""产品说明已转换为知识库条目：
+            """产品说明已转换为知识库条目：
 
-条目ID：{knowledge_entry['id']}
-产品名称：{product_name}
-状态：{knowledge_entry['status']}""",
+条目ID：{}
+产品名称：{}
+状态：{}""".format(knowledge_entry['id'], product_name, knowledge_entry['status']),
             data=knowledge_entry,
         )
 

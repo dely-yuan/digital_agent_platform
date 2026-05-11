@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.report_tools import (
     generate_weekly_summary,
     generate_monthly_summary,
@@ -59,16 +59,18 @@ class SummaryAgent(BaseAgent):
             summary_data = await generator_func(user_id)
 
             # 生成格式化的总结报告
-            format_prompt = f"""请根据以下数据，生成一份格式化的{type_name}报告：
+            format_prompt = """请根据以下数据，生成一份格式化的{}报告：
 
 总结数据：
-{summary_data}
+{}
 
 请用清晰的格式输出，包括：
 1. 工作概述（关键数据）
 2. 主要成果
 3. 存在问题
-4. 下一步计划"""
+4. 下一步计划""".format(
+                type_name, summary_data
+            )
 
             formatted_content = await llm_client.chat(
                 messages=[{"role": "user", "content": format_prompt}],
@@ -84,11 +86,10 @@ class SummaryAgent(BaseAgent):
                 },
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"总结生成失败: {str(e)}",
-            )
+            return self._build_error_response(context, "总结生成失败: {}".format(str(e)))
 
     def _detect_summary_type(self, user_input: str) -> str:
         """从用户输入中检测总结类型"""
@@ -98,7 +99,7 @@ class SummaryAgent(BaseAgent):
             return "monthly"
         elif "季度" in user_input or "quarter" in user_input.lower():
             return "quarterly"
-        elif "半年" in user_input or "half" in user_input.lower():
+        elif "半年" in user_input:
             return "half_year"
         else:
             return "weekly"

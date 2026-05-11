@@ -5,7 +5,7 @@
 from app.core.agent_base import BaseAgent
 from app.core.context import AgentContext
 from app.core.response import AgentResponse
-from app.core.llm_client import llm_client
+from app.core.llm_client import llm_client, LLMError
 from app.tools.product_tools import search_product_knowledge, get_product_detail
 
 
@@ -41,13 +41,15 @@ class ProductKnowledgeAgent(BaseAgent):
 
             # 生成回答
             if knowledge_result["results"]:
-                answer_prompt = f"""请根据以下产品知识，回答用户的问题：{query}
+                answer_prompt = """请根据以下产品知识，回答用户的问题：{}
 
 产品知识：
-{knowledge_result['results']}
+{}
 
 请用专业、准确的语言回答，如果涉及价格和流程，请明确说明。
-如果用户问的是具体某个产品，请详细介绍该产品。"""
+如果用户问的是具体某个产品，请详细介绍该产品。""".format(
+                    query, knowledge_result['results']
+                )
 
                 answer = await llm_client.chat(
                     messages=[{"role": "user", "content": answer_prompt}],
@@ -62,8 +64,7 @@ class ProductKnowledgeAgent(BaseAgent):
                 data=knowledge_result,
             )
 
+        except LLMError as e:
+            return self._build_error_response(context, "LLM 调用失败: {}".format(str(e)))
         except Exception as e:
-            return self._build_error_response(
-                context,
-                f"产品知识查询失败: {str(e)}",
-            )
+            return self._build_error_response(context, "产品知识查询失败: {}".format(str(e)))
