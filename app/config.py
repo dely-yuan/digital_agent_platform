@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # 输入限制
     max_input_length: int = Field(default=5000, alias="MAX_INPUT_LENGTH")
 
+    # 限流配置
+    rate_limit_max_requests: int = Field(default=100, alias="RATE_LIMIT_MAX_REQUESTS")
+    rate_limit_window_seconds: int = Field(default=60, alias="RATE_LIMIT_WINDOW_SECONDS")
+
     @field_validator("llm_api_key")
     @classmethod
     def validate_api_key(cls, v: str) -> str:

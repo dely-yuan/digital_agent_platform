@@ -5,7 +5,9 @@ LLM 客户端封装
 import httpx
 from openai import AsyncOpenAI
 from typing import Optional, List, Dict
+
 from app.config import settings
+from app.core.exceptions import LLMError
 
 
 class LLMClient:
@@ -105,11 +107,6 @@ class LLMClient:
             temperature=temperature,
             max_tokens=max_tokens,
         )
-
-
-class LLMError(Exception):
-    """LLM 错误"""
-    pass
 
 
 # 全局 LLM 客户端实例
